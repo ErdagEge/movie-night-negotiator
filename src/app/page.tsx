@@ -1,5 +1,6 @@
 'use client';
 
+import { ensureSession } from '@/lib/supabase/client';
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 
@@ -144,6 +145,7 @@ export default function HomePage() {
     const name = title.trim() || 'Movie night';
     setBusy(true);
     try {
+      await ensureSession();
       const res = await fetch('/api/lobbies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

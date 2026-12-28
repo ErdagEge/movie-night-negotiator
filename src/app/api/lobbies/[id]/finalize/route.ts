@@ -1,8 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
-import { getOrSetClientUserId } from '@/lib/user';
+import { authorize } from '@/lib/supabase/server';
 
 import { borda } from '@/lib/vote/borda';
 
@@ -11,44 +10,24 @@ export async function POST(
   ctx: { params: Promise<{ id: string }> }
 ) {
   const { id } = await ctx.params;
-  const supabase = await createServerClient();
-  const userId = await getOrSetClientUserId();
+  const access = await authorize(id, true);
+  if (access instanceof Response) return access;
+  const { supabase, userId } = access;
 
-  // Host guard
-  const { data: lobby, error: lErr } = await supabase
-    .from('lobbies')
-    .select('id, creator')
-    .eq('id', id)
-    .single();
-
-  if (lErr || !lobby) return NextResponse.json({ error: 'lobby not found' }, { status: 404 });
-  if (lobby.creator !== userId) return NextResponse.json({ error: 'host only' }, { status: 403 });
-
-  // Load candidates & rankings & member nicknames
-  const [{ data: cands, error: cErr }, { data: ranks, error: rErr }, { data: members, error: mErr }] = await Promise.all([
-    supabase.from('candidates').select('id,title').eq('lobby_id', id),
-    supabase.from('rankings').select('user_id,candidate_id,position').eq('lobby_id', id),
-    supabase.from('lobby_members').select('user_id,nickname').eq('lobby_id', id),
-  ]);
-  if (cErr) return NextResponse.json({ error: cErr.message }, { status: 500 });
-  if (rErr) return NextResponse.json({ error: rErr.message }, { status: 500 });
-  if (mErr) return NextResponse.json({ error: mErr.message }, { status: 500 });
-
-  const tally = borda(cands ?? [], members ?? [], ranks ?? []);
+  const { data: snapshot, error } = await supabase.rpc('vote_snapshot', { p_lobby: id });
+  if (error || !snapshot) return NextResponse.json({ error: 'Could not load ballots.' }, { status: 500 });
+  const tally = borda(snapshot.candidates, snapshot.members, snapshot.rankings);
   if (!tally) {
     return NextResponse.json({ error: 'At least one complete ballot is required.' }, { status: 409 });
   }
 
   const { details, scores, winner_candidate_id } = tally;
-  const { data: result, error } = await supabase.from('results')
-    .upsert({
-      lobby_id: id, method: details.method, tie_breaker: details.tie_breaker,
-      scores, winner_candidate_id, details, vote_revision: crypto.randomUUID(), rationale: null,
-    }, { onConflict: 'lobby_id' })
-    .select('lobby_id,winner_candidate_id,scores,rationale')
-    .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json({ result, details });
+  const { data: published, error: publishError } = await supabase.rpc('publish_vote', {
+    p_lobby: id, p_host: userId, p_snapshot: snapshot, p_tally: tally,
+  });
+  if (publishError) return NextResponse.json({ error: 'Could not publish result.' }, { status: 500 });
+  if (!published) return NextResponse.json({ error: 'Voting changed. Review progress and retry.' }, { status: 409 });
+  return NextResponse.json({ result: { lobby_id: id, scores, winner_candidate_id, rationale: null }, details });
 }
 
 export async function GET(
@@ -56,7 +35,9 @@ export async function GET(
   ctx: { params: Promise<{ id: string }> }
 ) {
   const { id } = await ctx.params;
-  const supabase = await createServerClient();
+  const access = await authorize(id);
+  if (access instanceof Response) return access;
+  const { supabase } = access;
 
   // Has a result been stored?
   const { data: resRow, error: resErr } = await supabase

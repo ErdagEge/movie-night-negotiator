@@ -12,7 +12,7 @@ Pick a movie together. Create a lobby, everyone adds titles and ranks them, and 
 - **Fair outcome:** Uses **Borda count** so everyone’s preferences count, not just the loudest voice.
 - **Frictionless joining:** Share a **short invite link**; guests pick a nickname and jump in.
 - **One-click finale:** Host computes the winner; (optional) AI explains why it suits the group.
-- **Zero-cost stack:** Next.js on Vercel + Supabase (DB, Realtime). One optional AI call per lobby.
+- **Zero-cost stack:** Next.js on Vercel + Supabase (DB, Realtime). Optional paid AI explanations.
 
 ---
 
@@ -44,29 +44,33 @@ Pick a movie together. Create a lobby, everyone adds titles and ranks them, and 
 - **Frontend:** Next.js (App Router), TypeScript, Tailwind
 - **Realtime:** Supabase Channels (Postgres Changes + Presence)
 - **Data:** Supabase Postgres (lobbies, members, candidates, rankings, results)
-- **Auth model:** Cookie-based guest identity by default; host role inferred from creator
+- **Auth model:** Supabase anonymous sessions verified on the server. Lobby creators are hosts.
 - **AI (optional):** OpenAI for a single, cached rationale per lobby
 
 ---
 
 ## Privacy & cost
 
-- Guests are identified by a **random cookie ID** + nickname (no PII required).
+- Guests use an anonymous Supabase account and an optional nickname. Clearing site data can lose access to that account.
 - Runs comfortably on **free tiers** (Vercel + Supabase). AI is **opt-in** and cached until the host finalizes again.
 
 ---
 
 ## Development
 
-Use Node.js 24 and run `npm ci`. For the app, set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env.local`. Optionally set `OPENAI_API_KEY` on the server for explanations.
+Use Node.js 24 and run `npm ci`. Configure a dedicated Supabase project with anonymous sign-in enabled and apply the three files in [supabase/migrations](supabase/migrations) in filename order. Read the [rollout notes](IMPROVEMENT_PLAN.md) first for an existing database.
 
-This branch requires an existing Movie Night Negotiator database. Apply [the voting migration](supabase/migrations/202612280001_voting.sql) before starting with `npm run dev`. The migration does not create the original tables.
+Set these variables in `.env.local` and in the matching deployment environment.
 
-Run `npm test`, `npm run lint`, `npm run build` and `npm audit`. The tests use an in-memory Postgres instance and need no Supabase credentials.
+- `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` identify the project and publishable client key.
+- `SUPABASE_SERVICE_ROLE_KEY` is a private server credential for the same project. Never expose it to browsers or commit it.
+- `OPENAI_API_KEY` is optional. Leave it unset for free voting without paid AI calls.
 
-Only complete member ballots count. The host can finalize as soon as one is ready. Everyone who can view a finalized result can see the saved nicknames and individual rankings. Use trusted groups while guest identity and database permissions are being improved.
+Run `npm run dev`. Run `npm test`, `npm run lint`, `npm run build` and `npm audit` for local checks. The database tests run in embedded Postgres with synthetic roles.
 
-See the [improvement plan](IMPROVEMENT_PLAN.md) for scoring rules, staging checks, rollback and priorities.
+For the browser suite, run `npx playwright install chromium` and `TEST_APP_URL=http://localhost:3000 npm run e2e` against a running disposable instance. The suite creates two anonymous accounts, a lobby, candidates and rankings. It does not call a paid AI model.
+
+Only complete member ballots count. The host can finalize as soon as one is ready. Lobby URLs and short codes are invitations. Members can see individual rankings and nicknames in the published result.
 
 ---
 

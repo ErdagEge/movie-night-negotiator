@@ -11,18 +11,25 @@ Implemented on this branch.
 - Keep edits through candidate refreshes, show the lobby title and save status, and label keyboard controls.
 - Upgrade Next.js, React, Tailwind and ESLint configuration. Test ballots and SQL rollback locally with Node and embedded Postgres.
 
-## 2. Verify before deploying
+## 2. Access, concurrency and maintainability
 
-1. Use a staging copy of the existing Supabase schema. The original repository contains no base schema or policies. Apply [the additive migration](supabase/migrations/202612280001_voting.sql) **before** deploying this code. It adds two nullable result columns and an invoker-rights function. Confirm the API role can lock a membership row and replace its ballot under the actual policies. Reload the PostgREST schema cache if needed.
-2. Run the checks in the README. In two separate browser profiles, create a lobby, join by short link, add two films, save opposing rankings, and verify equal scores. Add another film and verify both ballots need resaving. Save one and finalize. Change the order and refresh in the second profile. The published breakdown should stay unchanged until the host finalizes again.
-3. Check that the host can generate a cached explanation with a staging key and guests cannot initiate generation. Verify voting works without a key.
-4. Roll back the app first if needed. The old app ignores the extra columns. Re-finalize after returning to this version if the old app wrote results during rollback.
+- Verify Supabase anonymous users in the API. Only the server uses the service key. Member checks protect reads and candidate additions. Creator checks protect finalization, deletion, code rotation and AI generation. Short links and full lobby URLs still let new users join.
+- Apply row-level security to all five voting tables. Realtime clients can read member, candidate and result rows for their own groups. Raw rankings and privileged functions remain server-only.
+- Read one database snapshot, including every ranking and the result revision. Lock the lobby and compare snapshots when publishing. If a vote changed, return HTTP 409 and let the host retry.
+- Separate ranking, presence, shared controls and result rendering. Coalesce progress updates, refresh after reconnect and retain local drafts. The Playwright suite uses two isolated browser sessions. PR #3 overlaps these changes and needs reconciliation before any separate merge.
 
-## 3. Next changes by priority
+## 3. Verification and rollout
 
-| Priority | Work | Acceptance check |
-| --- | --- | --- |
-| P0 before use beyond trusted groups | Replace the unsigned guest ID cookie with Supabase anonymous auth, migrate host ownership and enforce membership and ownership in database policies. The current API role and client-supplied identity alone cannot establish who owns a ballot. Review execute grants on the new RPC and read access to saved voter details. | Two authenticated guests cannot change each other’s ballots, perform host actions or read another lobby through direct database requests. |
-| P1 | Version the base schema and policies. Read members, movies and votes in one consistent database snapshot during finalization and handle PostgREST row limits. | A clean Supabase instance can run the app. A concurrent edit or a lobby above the row limit cannot publish a partial tally. |
-| P1 | Add browser tests for realtime reconnects and simultaneous edits. Coalesce repeated progress requests. | Two sessions recover from a dropped connection without losing a draft or duplicating listeners. |
-| P2 | Split the remaining lobby component into presence, ranking and results modules. Coordinate with open PR #3 before merging overlapping changes. | Existing scoring and database tests still pass and the two-profile flow remains unchanged. |
+### Isolated staging
+
+The free hosted SQL check uses separate `mnn_staging` and `mnn_staging_private` schemas. [The renderer](scripts/staging.mjs) rewrites schema names and omits publication changes. Its output is for new staging schemas only. The project records this separately as `movie_night_pr_six_isolated_staging`. Inspect remote migration history before syncing with CLI tools.
+
+Run [the staging check](scripts/check-staging.sql) in a single transaction. It rolls back synthetic rows and the temporary authenticated schema grant. Checks cover invalid ballots, nonmembers, stale publication, duplicate publication, 1,024 rankings, cross-lobby visibility, write restrictions and operator-only host transfer. The schema is not exposed to the Data API. This check does not exercise hosted Auth or Realtime.
+
+### Release gates
+
+1. Configure anonymous sign-in, the client URL and key, and the matching server-only key. Keep AI disabled for a free deployment. Verify that only trusted preview code has access to the private key.
+2. On a disposable app database, apply the base, voting and access migrations in order. Verify the browser suite, online presence and realtime updates with polling disabled or before the seven-second fallback. Verify the API rejects an invalid session.
+3. Before any live cutover, back up data, roles, grants and policies. Pause writes and coordinate the three migrations with deployment. The access migration revokes the old app's anonymous access. Reverting just the app after this point will leave it unable to write. Use the coordinated backup for rollback if needed.
+4. Existing unsigned IDs are not proof of identity. For a legacy lobby, independently verify its owner and have the new authenticated account join without voting. A database operator can then run `select movie_private.transfer_host(room_uuid, previous_host_uuid, new_host_uuid)` using verified IDs in a transaction. Confirm the new owner and ballot before committing. Do not bulk-claim lobbies by nickname or cookie. Historical snapshots remain unchanged.
+5. Confirm host and guest behavior after deployment. Recheck permissions and migration history. Keep any unrelated tables outside this application's access policies.

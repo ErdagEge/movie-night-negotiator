@@ -7,6 +7,7 @@ test('atomic save validates membership and candidates, and rolls back failed ins
   const db = new PGlite();
   t.after(() => db.close());
   await db.exec(`
+    create table lobbies (id text); insert into lobbies values ('room');
     create table results (lobby_id text);
     create table candidates (lobby_id text, id text);
     create table lobby_members (lobby_id text, user_id text);

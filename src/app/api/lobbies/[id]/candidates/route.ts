@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
-import { getOrSetClientUserId } from '@/lib/user';
+import { authorize } from '@/lib/supabase/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,7 +8,9 @@ export async function GET(
   ctx: { params: Promise<{ id: string }> }
 ) {
   const { id } = await ctx.params;            // ⬅️ await params
-  const supabase = await createServerClient();
+  const access = await authorize(id);
+  if (access instanceof Response) return access;
+  const { supabase } = access;
   const { data, error } = await supabase
     .from('candidates')
     .select('id,title,created_at,added_by')
@@ -25,18 +26,14 @@ export async function POST(
   ctx: { params: Promise<{ id: string }> }
 ) {
   const { id } = await ctx.params;            // ⬅️ await params
-  const supabase = await createServerClient();
-  const userId = await getOrSetClientUserId();
+  const access = await authorize(id);
+  if (access instanceof Response) return access;
+  const { supabase, userId } = access;
 
   const title = (await req.json().catch(() => null))?.title;
   if (!title || typeof title !== 'string' || !title.trim()) {
     return NextResponse.json({ error: 'title required' }, { status: 400 });
   }
-
-  const { data: member, error: lookupError } = await supabase.from('lobby_members')
-    .select('user_id').eq('lobby_id', id).eq('user_id', userId).maybeSingle();
-  if (lookupError) return NextResponse.json({ error: 'Could not verify membership.' }, { status: 500 });
-  if (!member) return NextResponse.json({ error: 'Join the lobby first.' }, { status: 403 });
 
   const { error } = await supabase.from('candidates').insert({
     lobby_id: id,

@@ -1,9 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from "next/server";
-import { createServerClient } from '@/lib/supabase/server';
-
-import { getOrSetClientUserId } from '@/lib/user';
+import { authorize } from '@/lib/supabase/server';
 
 type ScoreMap = Record<string, number>;
 
@@ -89,7 +87,9 @@ export async function GET(
     ctx: { params: Promise<{ id: string }> }
 ) {
     const { id } = await ctx.params;
-    const supabase = await createServerClient();
+    const access = await authorize(id);
+    if (access instanceof Response) return access;
+    const { supabase } = access;
     const { data: result } = await supabase.from('results')
         .select('rationale').eq('lobby_id', id).maybeSingle();
 
@@ -105,6 +105,9 @@ export async function POST(
 ) {
     const { id } = await ctx.params;
 
+    const access = await authorize(id, true);
+    if (access instanceof Response) return access;
+    const { supabase } = access;
     // fail fast if no key
     if (!process.env.OPENAI_API_KEY) {
         return NextResponse.json(
@@ -113,11 +116,6 @@ export async function POST(
         );
     }
 
-    const supabase = await createServerClient();
-    const { data: lobby } = await supabase.from('lobbies').select('creator').eq('id', id).maybeSingle();
-    if (!lobby || lobby.creator !== await getOrSetClientUserId()) {
-        return NextResponse.json({ error: 'host only' }, { status: 403 });
-    }
     const { data: result } = await supabase.from('results')
         .select('winner_candidate_id,scores,rationale,details,vote_revision').eq('lobby_id', id).maybeSingle();
 

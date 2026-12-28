@@ -1,14 +1,14 @@
 import { NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
-import { getOrSetClientUserId } from '@/lib/user';
+import { authorize } from '@/lib/supabase/server';
 
 export async function GET(
   _req: Request,
   ctx: { params: Promise<{ id: string }> }
 ) {
   const { id } = await ctx.params;
-  const supabase = await createServerClient();
-  const userId = await getOrSetClientUserId();
+  const access = await authorize(id);
+  if (access instanceof Response) return access;
+  const { supabase, userId } = access;
 
   const { data, error } = await supabase
     .from('rankings')
@@ -26,8 +26,9 @@ export async function POST(
   ctx: { params: Promise<{ id: string }> }
 ) {
   const { id } = await ctx.params;
-  const supabase = await createServerClient();
-  const userId = await getOrSetClientUserId();
+  const access = await authorize(id);
+  if (access instanceof Response) return access;
+  const { supabase, userId } = access;
   const body = await req.json().catch(() => null);
   const ranking: unknown = body?.ranking;
   if (!Array.isArray(ranking) || !ranking.length ||

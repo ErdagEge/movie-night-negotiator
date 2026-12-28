@@ -1,25 +1,16 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
-import { getOrSetClientUserId } from '@/lib/user';
+import { authorize } from '@/lib/supabase/server';
 
 export async function DELETE(
   _req: Request,
   ctx: { params: Promise<{ id: string; cid: string }> }
 ) {
   const { id, cid } = await ctx.params;
-  const supabase = await createServerClient();
-  const userId = await getOrSetClientUserId();
-
-  const { data: lobby, error: lErr } = await supabase
-    .from('lobbies')
-    .select('id, creator')
-    .eq('id', id)
-    .single();
-
-  if (lErr || !lobby) return NextResponse.json({ error: 'lobby not found' }, { status: 404 });
-  if (lobby.creator !== userId) return NextResponse.json({ error: 'host only' }, { status: 403 });
+  const access = await authorize(id, true);
+  if (access instanceof Response) return access;
+  const { supabase } = access;
 
   const { error: dErr } = await supabase
     .from('candidates')

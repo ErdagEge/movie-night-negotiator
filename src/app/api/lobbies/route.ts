@@ -1,8 +1,7 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
-import { getOrSetClientUserId } from '@/lib/user';
+import { authorize } from '@/lib/supabase/server';
 import { randomBytes } from 'crypto';
 
 type CreateBody = { title?: string };
@@ -13,8 +12,9 @@ function genCode(): string {
 }
 
 export async function POST(req: Request) {
-  const supabase = await createServerClient();
-  const userId = await getOrSetClientUserId();
+  const access = await authorize();
+  if (access instanceof Response) return access;
+  const { supabase, userId } = access;
 
   let body: unknown;
   try { body = await req.json(); } catch { body = {}; }

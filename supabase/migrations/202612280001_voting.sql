@@ -9,6 +9,7 @@ create or replace function public.replace_ballot(
 declare
   expected text[];
 begin
+  perform 1 from public.lobbies where id = p_lobby for update;
   perform 1 from public.lobby_members
     where lobby_id = p_lobby and user_id = p_user for update;
   if not found then return 'not_member'; end if;
