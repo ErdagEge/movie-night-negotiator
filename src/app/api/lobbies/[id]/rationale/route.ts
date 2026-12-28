@@ -3,31 +3,13 @@ export const dynamic = 'force-dynamic';
 import { NextResponse } from "next/server";
 import { createServerClient } from '@/lib/supabase/server';
 
+import { getOrSetClientUserId } from '@/lib/user';
+
 type ScoreMap = Record<string, number>;
 
 interface ChatMsg { role: 'system' | 'user' | 'assistant'; content: string }
 interface ChatChoice { index: number; finish_reason: string; message: ChatMsg }
 interface ChatResp { id: string; object: string; created: number; model: string; choices: ChatChoice[] }
-
-async function getLobbyContext(supabase: Awaited<ReturnType<typeof createServerClient>>, lobbyId: string) {
-    const [{ data: res }, { data: cands }, { data: ranks }] = await Promise.all([
-        supabase.from('results')
-            .select('lobby_id, winner_candidate_id, scores, rationale')
-            .eq('lobby_id', lobbyId).maybeSingle(),
-        supabase.from('candidates')
-            .select('id, title')
-            .eq('lobby_id', lobbyId),
-        supabase.from('rankings')
-            .select('user_id')
-            .eq('lobby_id', lobbyId)
-    ]);
-
-    return {
-        result: res as (null | { lobby_id: string; winner_candidate_id: string | null; scores: ScoreMap | null; rationale: string | null }),
-        candidates: (cands ?? []) as { id: string; title: string }[],
-        voterCount: new Set((ranks ?? []).map(r => r.user_id)).size,
-    };
-}
 
 function buildPrompt(
     winnerTitle: string,
@@ -60,7 +42,7 @@ function buildPrompt(
 
     const system: ChatMsg = {
         role: 'system',
-        content: 'You are a concise, friendly assistant. Write a 2-4 sentence rationale that explains why the winning movie should work for the whole group. Keep it positive, speific to titles, and avoid hedging.',
+        content: 'You are a concise, friendly assistant. Write a 2-4 sentence rationale that explains why the winning movie should work for the whole group. Keep it positive, specific to titles, and avoid hedging.',
     };
 
     const user: ChatMsg = {
@@ -93,8 +75,7 @@ async function callOpenAI(system: ChatMsg, user: ChatMsg): Promise<string> {
     });
 
     if (!resp.ok) {
-        const txt = await resp.text();
-        throw new Error(`OpenAI error: ${resp.status} ${txt}`);
+        throw new Error('Unable to generate a rationale.');
     }
 
     const json = (await resp.json()) as ChatResp;
@@ -109,7 +90,8 @@ export async function GET(
 ) {
     const { id } = await ctx.params;
     const supabase = await createServerClient();
-    const { result } = await getLobbyContext(supabase, id);
+    const { data: result } = await supabase.from('results')
+        .select('rationale').eq('lobby_id', id).maybeSingle();
 
     if (!result) return NextResponse.json({ error: 'result not found' }, { status: 404 });
 
@@ -126,13 +108,18 @@ export async function POST(
     // fail fast if no key
     if (!process.env.OPENAI_API_KEY) {
         return NextResponse.json(
-            { error: 'AI disabled (no OPENAI_API_KEY' },
+            { error: 'AI generation is disabled.' },
             { status: 501 }
         );
     }
 
     const supabase = await createServerClient();
-    const { result, candidates, voterCount } = await getLobbyContext(supabase, id);
+    const { data: lobby } = await supabase.from('lobbies').select('creator').eq('id', id).maybeSingle();
+    if (!lobby || lobby.creator !== await getOrSetClientUserId()) {
+        return NextResponse.json({ error: 'host only' }, { status: 403 });
+    }
+    const { data: result } = await supabase.from('results')
+        .select('winner_candidate_id,scores,rationale,details,vote_revision').eq('lobby_id', id).maybeSingle();
 
     if (!result) return NextResponse.json({ error: 'result not found' }, { status: 404 });
     if (!result.winner_candidate_id) {
@@ -144,6 +131,11 @@ export async function POST(
         return NextResponse.json({ rationale: result.rationale, created: false });
     }
 
+    if (!result.details) {
+        return NextResponse.json({ error: 'Finalize again to generate a rationale.' }, { status: 409 });
+    }
+    const candidates: { id: string; title: string }[] = result.details.candidates;
+    const voterCount = result.details.voters.length;
     const winnerTitle = candidates.find(c => c.id === result.winner_candidate_id)?.title ?? 'the winner';
     const { system, user } = buildPrompt(winnerTitle, candidates, result.scores ?? null, voterCount);
 
@@ -156,12 +148,15 @@ export async function POST(
     }
 
     // store
-    const { error: uerr } = await supabase
+    const { data: updated, error: uerr } = await supabase
         .from('results')
         .update({ rationale })
-        .eq('lobby_id', id);
+        .eq('lobby_id', id)
+        .eq('vote_revision', result.vote_revision)
+        .select('lobby_id').maybeSingle();
 
     if (uerr) return NextResponse.json({ error: uerr.message }, { status: 500 });
 
+    if (!updated) return NextResponse.json({ error: 'Results changed. Try again.' }, { status: 409 });
     return NextResponse.json({ rationale, created: true });
 }

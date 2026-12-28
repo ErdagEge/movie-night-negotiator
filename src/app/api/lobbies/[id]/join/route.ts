@@ -20,7 +20,7 @@ export async function POST(
   } catch {
     body = {};
   }
-  const nickname = (body as JoinBody).nickname;
+  const nickname = (body as JoinBody | null)?.nickname;
   const nick = typeof nickname === 'string' && nickname.trim() ? nickname.trim() : null;
 
   // Ensure lobby exists

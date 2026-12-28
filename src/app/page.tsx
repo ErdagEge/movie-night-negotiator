@@ -153,9 +153,11 @@ export default function HomePage() {
       if (!res.ok) {
         setErr(json.error ?? 'Failed to create lobby');
         return;
-        }
+      }
       setTitle('');
       router.push(`/l/${json.lobbyId}`);
+    } catch {
+      setErr('Could not create the lobby. Check your connection and try again.');
     } finally {
       setBusy(false);
     }

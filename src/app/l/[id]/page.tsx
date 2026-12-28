@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { reconcileOrder } from '@/lib/vote/borda';
 import { useParams } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import type { RealtimeChannel } from '@supabase/supabase-js';
@@ -34,10 +35,10 @@ function Card({
   return (
     <section className={base + className}>
       {(title || subtitle || actions) && (
-        <header className="flex items-start justify-between gap-3 px-5 pt-5">
+        <header className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5">
           <div>
             {typeof title === 'string' ? <h2 className="text-lg font-semibold">{title}</h2> : title}
-            {subtitle && <p className="mt-1 text-sm text-gray-500">{subtitle}</p>}
+            {subtitle && <p className="mt-1 text-sm text-gray-400">{subtitle}</p>}
           </div>
           {actions && <div className="shrink-0">{actions}</div>}
         </header>
@@ -63,7 +64,7 @@ function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
       {...props}
       className={
         'w-full rounded-lg border border-white/15 bg-black/10 px-3 py-2 outline-none ' +
-        'placeholder:text-gray-500 focus:border-white/30 ' +
+        'placeholder:text-gray-400 focus:border-white/30 ' +
         (props.className ?? '')
       }
     />
@@ -73,7 +74,7 @@ function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
 /* ---------- helpers ---------- */
 function getSavedName() {
   if (typeof window === 'undefined') return '';
-  return localStorage.getItem('mn_name') || '';
+  try { return localStorage.getItem('mn_name') || ''; } catch { return ''; }
 }
 function saveName(n: string) {
   try {
@@ -83,14 +84,19 @@ function saveName(n: string) {
 
 export default function LobbyPage() {
   const { id } = useParams<{ id: string }>();
-  const lobbyId = String(id);
+  return <Lobby key={id} lobbyId={id} />;
+}
+
+function Lobby({ lobbyId }: { lobbyId: string }) {
+  const [title, setTitle] = useState('');
 
   // candidates + ranking
   const [cands, setCands] = useState<Candidate[]>([]);
   const [newTitle, setNewTitle] = useState('');
-  const [order, setOrder] = useState<string[]>([]);
+  const [draft, setOrder] = useState<string[]>([]);
+  const order = reconcileOrder(draft, cands.map(c => c.id));
   const [saving, setSaving] = useState(false);
-  const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string[]>([]);
 
   // members + presence
   const [myName, setMyName] = useState(getSavedName());
@@ -145,7 +151,6 @@ export default function LobbyPage() {
 
   /* ---------- data loaders ---------- */
   async function loadCandidates(): Promise<Candidate[]> {
-    setErr(null);
     const res = await fetch(`/api/lobbies/${lobbyId}/candidates`, { cache: 'no-store' });
     const json = await res.json();
     if (!res.ok) {
@@ -158,7 +163,10 @@ export default function LobbyPage() {
   async function loadMyRanking() {
     const res = await fetch(`/api/lobbies/${lobbyId}/rankings`, { cache: 'no-store' });
     const json = await res.json();
-    if (res.ok && Array.isArray(json.ranking) && json.ranking.length) setOrder(json.ranking);
+    if (res.ok && Array.isArray(json.ranking)) {
+      setSaved(json.ranking);
+      setOrder(prev => prev.length ? prev : json.ranking);
+    }
   }
   async function loadMembersOnce() {
     const res = await fetch(`/api/lobbies/${lobbyId}/members`, { cache: 'no-store' });
@@ -191,18 +199,19 @@ export default function LobbyPage() {
         body: JSON.stringify({ nickname: myName || undefined }),
       });
       const joinJson = await joinRes.json();
-      if (joinRes.ok) {
-        if (typeof joinJson?.code === 'string') setShortCode(joinJson.code);
-        setIsHost(joinJson?.role === 'host');
+      if (!mounted) return;
+      if (!joinRes.ok) {
+        setErr(joinJson.error ?? 'Could not join this lobby.');
+        return;
       }
-
-      await loadCandidates();
-      await loadMyRanking();
-      await loadMembersOnce();
-      await loadProgress();
+      setTitle(joinJson.title);
+      if (typeof joinJson.code === 'string') setShortCode(joinJson.code);
+      setIsHost(joinJson.role === 'host');
+      await Promise.all([loadCandidates(), loadMyRanking(), loadMembersOnce(), loadProgress()]);
 
       const me = await fetch('/api/me').then(r => r.json());
-      if (mounted) setUserId(me.userId);
+      if (!mounted) return;
+      setUserId(me.userId);
 
       membersChannel = supabase
         .channel(`lobby:${lobbyId}:members`)
@@ -230,7 +239,7 @@ export default function LobbyPage() {
           setPresenceMap(map);
           setOnlineIds(new Set(Object.keys(map)));
         });
-      await presenceChannel.subscribe(async (status: ChannelState) => {
+      presenceChannel.subscribe(async (status: ChannelState) => {
         if (status === 'SUBSCRIBED' && presenceChannel) {
           await presenceChannel.track({ userId: me.userId, nickname: myName || 'Guest' });
         }
@@ -238,41 +247,14 @@ export default function LobbyPage() {
       presenceChannelRef.current = presenceChannel;
 
       // realtime: candidates
+      async function refreshMovies() {
+        if (mounted) await Promise.all([loadCandidates(), loadProgress()]);
+      }
       candidatesChannel = supabase
         .channel(`lobby:${lobbyId}:candidates`)
-        .on(
-          'postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'candidates', filter: `lobby_id=eq.${lobbyId}` },
-          async () => {
-            const updated = await loadCandidates();
-            await loadProgress();
-            setOrder(prev => {
-              const ids = updated.map(c => c.id);
-              if (prev.length === 0) return ids;
-              const prevSet = new Set(prev);
-              const appended = ids.filter(id2 => !prevSet.has(id2));
-              const kept = prev.filter(id2 => ids.includes(id2));
-              return appended.length ? [...kept, ...appended] : kept;
-            });
-          }
-        )
-        .on(
-          'postgres_changes',
-          { event: 'UPDATE', schema: 'public', table: 'candidates', filter: `lobby_id=eq.${lobbyId}` },
-          async () => {
-            await loadCandidates();
-            await loadProgress();
-          }
-        )
-        .on(
-          'postgres_changes',
-          { event: 'DELETE', schema: 'public', table: 'candidates', filter: `lobby_id=eq.${lobbyId}` },
-          async () => {
-            const updated = await loadCandidates();
-            await loadProgress();
-            setOrder(prev => prev.filter(id2 => updated.some(c => c.id === id2)));
-          }
-        )
+        .on('postgres_changes',
+          { event: '*', schema: 'public', table: 'candidates', filter: `lobby_id=eq.${lobbyId}` },
+          refreshMovies)
         .subscribe();
 
       // realtime: rankings -> progress
@@ -300,18 +282,7 @@ export default function LobbyPage() {
       // broadcast fallback: instantly refresh candidates for all peers
       broadcastChannel = supabase
         .channel(`broadcast:lobby:${lobbyId}`, { config: { broadcast: { self: false } } })
-        .on('broadcast', { event: 'candidates_changed' }, async () => {
-          const updated = await loadCandidates();
-          await loadProgress();
-          setOrder(prev => {
-            const ids = updated.map(c => c.id);
-            if (prev.length === 0) return ids;
-            const prevSet = new Set(prev);
-            const appended = ids.filter(id2 => !prevSet.has(id2));
-            const kept = prev.filter(id2 => ids.includes(id2));
-            return appended.length ? [...kept, ...appended] : kept;
-          });
-        })
+        .on('broadcast', { event: 'candidates_changed' }, refreshMovies)
         .subscribe();
       broadcastChannelRef.current = broadcastChannel;
 
@@ -319,7 +290,9 @@ export default function LobbyPage() {
       pollTimer = setInterval(async () => {
         await Promise.all([loadMembersOnce(), loadProgress(), loadCandidates()]);
       }, 7000);
-    })();
+    })().catch(() => {
+      if (mounted) setErr('Could not connect to this lobby. Refresh to retry.');
+    });
 
     return () => {
       mounted = false;
@@ -348,11 +321,6 @@ export default function LobbyPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lobbyId]);
 
-  // first-time order from candidates
-  useEffect(() => {
-    if (cands.length && order.length === 0) setOrder(cands.map(c => c.id));
-  }, [cands, order.length]);
-
   /* ---------- actions ---------- */
   async function addCandidate() {
     setErr(null);
@@ -373,15 +341,7 @@ export default function LobbyPage() {
         return;
       }
       setNewTitle('');
-      const updated = await loadCandidates();
-      await loadProgress();
-      setOrder(prev => {
-        const updatedIds = updated.map(c => c.id);
-        if (prev.length === 0) return updatedIds;
-        const setPrev = new Set(prev);
-        const toAppend = updatedIds.filter(id2 => !setPrev.has(id2));
-        return toAppend.length ? [...prev, ...toAppend] : prev;
-      });
+      await Promise.all([loadCandidates(), loadProgress()]);
 
       // broadcast to peers so host/guests refresh instantly
       try {
@@ -397,10 +357,10 @@ export default function LobbyPage() {
   }
 
   function move(idx: number, dir: -1 | 1) {
-    setOrder(prev => {
-      const next = prev.slice();
+    setOrder(() => {
+      const next = order.slice();
       const j = idx + dir;
-      if (j < 0 || j >= next.length) return prev;
+      if (j < 0 || j >= next.length) return order;
       [next[idx], next[j]] = [next[j], next[idx]];
       return next;
     });
@@ -408,7 +368,6 @@ export default function LobbyPage() {
 
   async function saveRanking() {
     setErr(null);
-    setSaveMsg(null);
     if (!order.length) {
       setErr('No ranking to save');
       return;
@@ -422,8 +381,11 @@ export default function LobbyPage() {
       });
       const json = await res.json();
       if (!res.ok) setErr(json.error ?? 'save failed');
-      else setSaveMsg('Ranking saved ✅');
+      else setSaved(order);
+      if (res.status === 409) await loadCandidates();
       await loadProgress();
+    } catch {
+      setErr('Could not confirm your save. Check your connection and retry.');
     } finally {
       setSaving(false);
     }
@@ -444,9 +406,7 @@ export default function LobbyPage() {
       return;
     }
 
-    const updated = await loadCandidates();
-    await loadProgress();
-    setOrder(prev => prev.filter(id2 => updated.some(c => c.id === id2)));
+    await Promise.all([loadCandidates(), loadProgress()]);
 
     // broadcast deletion
     try {
@@ -477,8 +437,8 @@ export default function LobbyPage() {
     const { source, destination } = result;
     if (!destination) return;
     if (source.index === destination.index) return;
-    setOrder(prev => {
-      const next = prev.slice();
+    setOrder(() => {
+      const next = order.slice();
       const [moved] = next.splice(source.index, 1);
       next.splice(destination.index, 0, moved);
       return next;
@@ -493,7 +453,7 @@ export default function LobbyPage() {
     <main className="mx-auto max-w-6xl px-4 py-8 space-y-6">
       {/* header card: lobby + links */}
       <Card
-        title={<div className="text-xl font-semibold">Lobby: {lobbyId.slice(0, 8)}…</div>}
+        title={<div className="text-xl font-semibold">{title || 'Movie night'}</div>}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -606,8 +566,8 @@ export default function LobbyPage() {
           </Card>
 
           {/* Ranking with DnD (flat card: no blur → smooth drag) */}
-          <Card title="Your ranking" subtitle="Drag to reorder; keyboard ↑/↓ works too" frost={false}>
-            {!order.length && <div className="text-gray-500">No items to rank yet</div>}
+          <Card title="Your ranking" subtitle="Drag or use the arrows. Only complete saved rankings count." frost={false}>
+            {!order.length && <div className="text-gray-400">No items to rank yet</div>}
 
             <DragDropContext onDragEnd={onDragEnd}>
               <Droppable droppableId="rankingList" direction="vertical">
@@ -627,14 +587,14 @@ export default function LobbyPage() {
                               className={`flex items-center gap-2 rounded border px-3 py-2 transition
                                 ${snapshot.isDragging ? 'shadow-md ring-1 ring-black/10 bg-white/70 dark:bg-zinc-900/70' : ''}`}
                             >
-                              <span className="px-1 text-gray-500 select-none" aria-hidden>
+                              <span className="px-1 text-gray-400 select-none" aria-hidden>
                                 ≡
                               </span>
-                              <span className="text-sm text-gray-600 w-8">#{idx + 1}</span>
+                              <span className="text-sm text-gray-300 w-8">#{idx + 1}</span>
                               <span className="flex-1">{c.title}</span>
                               <div className="flex gap-1">
-                                <Button onClick={() => move(idx, -1)}>↑</Button>
-                                <Button onClick={() => move(idx, +1)}>↓</Button>
+                                <Button aria-label={`Move ${c.title} up`} disabled={idx === 0} onClick={() => move(idx, -1)}>↑</Button>
+                                <Button aria-label={`Move ${c.title} down`} disabled={idx === order.length - 1} onClick={() => move(idx, +1)}>↓</Button>
                                 {isHost && (
                                   <Button onClick={() => deleteCandidate(cid)} title="Delete for everyone (host)">
                                     🗑
@@ -656,7 +616,10 @@ export default function LobbyPage() {
               <Button onClick={saveRanking} disabled={saving || !order.length}>
                 {saving ? 'Saving…' : 'Save ranking'}
               </Button>
-              {saveMsg && <span className="ml-3 text-green-400">{saveMsg}</span>}
+              <span role="status" className="ml-3 text-sm text-gray-300">
+                {order.length > 0 && !saving && (progress.myIsFull && saved.length === order.length &&
+                  order.every((cid, i) => saved[i] === cid) ? 'Ranking saved' : 'Save to count this order')}
+              </span>
               {note && <span className="ml-3 text-gray-400">{note}</span>}
             </div>
           </Card>
@@ -673,7 +636,7 @@ export default function LobbyPage() {
           />
 
           <Card title="Members" subtitle="Who’s here">
-            {!displayMembers.length && <div className="text-gray-500">Nobody here yet</div>}
+            {!displayMembers.length && <div className="text-gray-400">Nobody here yet</div>}
             <ul className="space-y-1">
               {displayMembers.map(m => (
                 <li key={m.user_id} className="flex items-center justify-between rounded border px-3 py-2">
@@ -728,33 +691,31 @@ function FinalizeCard({
   } | null>(null);
 
   // Load existing result for everyone (on mount and when result changes)
-  async function loadResult() {
-    const res = await fetch(`/api/lobbies/${lobbyId}/finalize`, { method: 'GET', cache: 'no-store' });
-    if (!res.ok) return; // no result yet
-    const json = await res.json();
-    const r = json.result;
-    setWinner(r?.winner_candidate_id ?? null);
-    setScores(r?.scores ?? null);
-    if (json.details) setDetails(json.details);
-
-    try {
-      const rres = await fetch(`/api/lobbies/${lobbyId}/rationale`, { method: 'GET', cache: 'no-store' });
-      const rjson = await rres.json();
-      if (rres.ok) setRationale(rjson?.rationale ?? null);
-    } catch {}
-  }
   useEffect(() => {
-    loadResult();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    let active = true;
+    async function loadResult() {
+      const res = await fetch(`/api/lobbies/${lobbyId}/finalize`, { method: 'GET', cache: 'no-store' });
+      if (res.status === 404) return;
+      if (!res.ok) throw new Error('Result unavailable');
+      const json = await res.json();
+      if (!active) return;
+      const r = json.result;
+      setWinner(r?.winner_candidate_id ?? null);
+      setScores(r?.scores ?? null);
+      if (json.details) setDetails(json.details);
+
+      setRationale(r?.rationale ?? null);
+    }
+    loadResult().catch(() => {
+      if (active) setErr('Unable to load the result.');
+    });
+    return () => { active = false; };
   }, [lobbyId, resultTick]);
 
   async function finalize() {
     setBusy(true);
     setErr(null);
-    setWinner(null);
-    setScores(null);
-    setRationale(null);
-    setDetails(null);
+    setRErr(null);
     try {
       const res = await fetch(`/api/lobbies/${lobbyId}/finalize`, { method: 'POST' });
       const json = await res.json();
@@ -767,17 +728,13 @@ function FinalizeCard({
       setScores(r?.scores ?? null);
       if (json.details) setDetails(json.details);
 
-      try {
-        const rres = await fetch(`/api/lobbies/${lobbyId}/rationale`, { method: 'GET', cache: 'no-store' });
-        const rjson = await rres.json();
-        if (rres.ok) setRationale(rjson?.rationale ?? null);
-      } catch {}
+      setRationale(r?.rationale ?? null);
+    } catch {
+      setErr('Could not confirm the result. Refresh to check before trying again.');
     } finally {
       setBusy(false);
     }
   }
-
-  const winnerTitle = winner && cands?.find(c => c.id === winner)?.title;
 
   async function generateRationale() {
     setRBusy(true);
@@ -790,6 +747,8 @@ function FinalizeCard({
         return;
       }
       setRationale(json.rationale ?? '');
+    } catch {
+      setRErr('Could not load the rationale. Try again.');
     } finally {
       setRBusy(false);
     }
@@ -801,8 +760,10 @@ function FinalizeCard({
   const titleById = useMemo(() => {
     const m = new Map<string, string>();
     (cands ?? []).forEach(c => m.set(c.id, c.title));
+    details?.candidates.forEach(c => m.set(c.id, c.title));
     return m;
-  }, [cands]);
+  }, [cands, details]);
+  const winnerTitle = winner && titleById.get(winner);
 
   return (
     <Card
@@ -814,8 +775,8 @@ function FinalizeCard({
         </Button>
       }
     >
-      {!canFinalize && <div className="text-sm text-gray-500">Need at least one complete ballot.</div>}
-      {!isHost && <div className="text-sm text-gray-500">Host only.</div>}
+      {!canFinalize && <div className="text-sm text-gray-400">Need at least one complete ballot.</div>}
+      {!isHost && <div className="text-sm text-gray-400">Host only.</div>}
       {err && <div className="mt-2 rounded border border-red-400/30 bg-red-500/10 p-2 text-red-300">{err}</div>}
 
       {winner && (
@@ -828,7 +789,7 @@ function FinalizeCard({
             </div>
           </div>
 
-          {scores && (
+          {scores && !details && (
             <div>
               <div className="font-semibold">Scores</div>
               <pre className="text-xs rounded border bg-black/5 dark:bg-white/10 p-2 overflow-auto">
@@ -841,15 +802,15 @@ function FinalizeCard({
           <div className="pt-2 border-t border-emerald-600/20">
             <div className="mb-1 flex items-center justify-between">
               <div className="font-semibold">AI Rationale</div>
-              <Button onClick={generateRationale} disabled={rBusy || !isHost} title={isHost ? undefined : 'Host only'}>
-                {rBusy ? 'Generating…' : rationale ? 'Regenerate' : 'Generate'}
+              <Button onClick={generateRationale} disabled={rBusy || !isHost || !!rationale} title={isHost ? undefined : 'Host only'}>
+                {rBusy ? 'Generating…' : rationale ? 'Generated' : 'Generate'}
               </Button>
             </div>
             {rErr && <div className="mt-1 rounded border border-red-400/30 bg-red-500/10 p-2 text-red-300">{rErr}</div>}
             {rationale ? (
               <p className="mt-2 text-sm leading-relaxed">{rationale}</p>
             ) : (
-              <p className="mt-2 text-sm text-gray-500">Host can generate a short, friendly blurb (cached).</p>
+              <p className="mt-2 text-sm text-gray-400">Host can generate a short, friendly blurb (cached).</p>
             )}
           </div>
 
@@ -858,7 +819,7 @@ function FinalizeCard({
             <div className="pt-3 border-t border-emerald-600/20 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="font-semibold">Scoring Details</div>
-                <div className="text-xs text-gray-500">
+                <div className="text-xs text-gray-400">
                   Method: {details.method} · Tie-break: firsts → seconds → … → id
                 </div>
               </div>
@@ -894,7 +855,7 @@ function FinalizeCard({
               {/* Per-voter breakdown */}
               <div className="space-y-2">
                 <div className="font-semibold">Per-voter rankings</div>
-                {!details.voters.length && <div className="text-sm text-gray-500">No saved ballots.</div>}
+                {!details.voters.length && <div className="text-sm text-gray-400">No saved ballots.</div>}
                 <ul className="space-y-1">
                   {details.voters.map(v => (
                     <li key={v.user_id} className="rounded border border-white/10 p-2">

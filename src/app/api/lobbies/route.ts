@@ -18,7 +18,11 @@ export async function POST(req: Request) {
 
   let body: unknown;
   try { body = await req.json(); } catch { body = {}; }
-  const title = (body as CreateBody).title?.trim() || 'Movie night';
+  const raw = (body as CreateBody | null)?.title;
+  if (raw !== undefined && typeof raw !== 'string') {
+    return NextResponse.json({ error: 'Invalid lobby title' }, { status: 400 });
+  }
+  const title = raw?.trim() || 'Movie night';
 
   // Retry a few times in the rare case of a collision
   for (let attempt = 0; attempt < 5; attempt++) {
