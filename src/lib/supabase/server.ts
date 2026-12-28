@@ -1,4 +1,5 @@
 import 'server-only';
+import { lobbySchema } from './schema';
 import { createServerClient } from '@supabase/ssr';
 import { createClient } from '@supabase/supabase-js';
 import { cookies } from 'next/headers';
@@ -9,6 +10,7 @@ const url = process.env.NEXT_PUBLIC_SUPABASE_URL!;
 // Isolate the service role from user-controlled cookies and Authorization headers.
 export function database() {
   return createClient(url, process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    db: { schema: lobbySchema },
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
   });
 }

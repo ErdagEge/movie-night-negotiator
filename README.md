@@ -66,6 +66,8 @@ Set these variables in `.env.local` and in the matching deployment environment.
 - `SUPABASE_SERVICE_ROLE_KEY` is a private server credential for the same project. Never expose it to browsers or commit it.
 - `OPENAI_API_KEY` is optional. Leave it unset for free voting without paid AI calls.
 
+Vercel preview builds use the isolated `mnn_staging` schema and disable paid AI requests. See [preview setup](IMPROVEMENT_PLAN.md#isolated-staging) before deploying a preview.
+
 Run `npm run dev`. Run `npm test`, `npm run lint`, `npm run build` and `npm audit` for local checks. The database tests run in embedded Postgres with synthetic roles.
 
 For the browser suite, run `npx playwright install chromium` and `TEST_APP_URL=http://localhost:3000 npm run e2e` against a running disposable instance. The suite creates two anonymous accounts, a lobby, candidates and rankings. It does not call a paid AI model.

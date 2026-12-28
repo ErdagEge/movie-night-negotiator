@@ -24,7 +24,7 @@ Implemented on this branch.
 
 The free hosted SQL check uses separate `mnn_staging` and `mnn_staging_private` schemas. [The renderer](scripts/staging.mjs) rewrites schema names and omits publication changes. Its output is for new staging schemas only. The project records this separately as `movie_night_pr_six_isolated_staging`. Inspect remote migration history before syncing with CLI tools.
 
-Run [the staging check](scripts/check-staging.sql) in a single transaction. It rolls back synthetic rows and the temporary authenticated schema grant. Checks cover invalid ballots, nonmembers, stale publication, duplicate publication, 1,024 rankings, cross-lobby visibility, write restrictions and operator-only host transfer. The schema is not exposed to the Data API. This check does not exercise hosted Auth or Realtime.
+Run [the staging check](scripts/check-staging.sql) in a single transaction. It rolls back synthetic rows and the temporary authenticated schema grant. Checks cover invalid ballots, nonmembers, stale publication, duplicate publication, 1,024 rankings, cross-lobby visibility, write restrictions and operator-only host transfer. For a hosted preview, run [the preview grants](scripts/enable-preview.sql) and expose only `mnn_staging` in the Data API alongside the existing schemas. Leave `mnn_staging_private` unexposed. The preview grants allow authenticated membership-scoped reads and add three staging tables to Realtime. Vercel preview builds use this schema. Local and production builds use `public`. Keep the preview secret scoped to the reviewed branch and revoke it when the review ends.
 
 ### Release gates
 

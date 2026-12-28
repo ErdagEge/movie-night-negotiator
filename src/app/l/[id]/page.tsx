@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { reconcileOrder } from '@/lib/vote/borda';
+import { lobbySchema } from '@/lib/supabase/schema';
 import { useParams } from 'next/navigation';
 import { Card, Button, Input } from './ui';
 import { Ranking } from './Ranking';
@@ -151,7 +152,7 @@ function Lobby({ lobbyId }: { lobbyId: string }) {
         .channel(`lobby:${lobbyId}:members`)
         .on(
           'postgres_changes',
-          { event: '*', schema: 'public', table: 'lobby_members', filter: `lobby_id=eq.${lobbyId}` },
+          { event: '*', schema: lobbySchema, table: 'lobby_members', filter: `lobby_id=eq.${lobbyId}` },
           async () => {
             if (!mounted) return;
             await loadMembersOnce();
@@ -170,7 +171,7 @@ function Lobby({ lobbyId }: { lobbyId: string }) {
       candidatesChannel = supabase
         .channel(`lobby:${lobbyId}:candidates`)
         .on('postgres_changes',
-          { event: '*', schema: 'public', table: 'candidates', filter: `lobby_id=eq.${lobbyId}` },
+          { event: '*', schema: lobbySchema, table: 'candidates', filter: `lobby_id=eq.${lobbyId}` },
           refreshMovies)
         .subscribe();
 
@@ -179,7 +180,7 @@ function Lobby({ lobbyId }: { lobbyId: string }) {
         .channel(`lobby:${lobbyId}:results`)
         .on(
           'postgres_changes',
-          { event: '*', schema: 'public', table: 'results', filter: `lobby_id=eq.${lobbyId}` },
+          { event: '*', schema: lobbySchema, table: 'results', filter: `lobby_id=eq.${lobbyId}` },
           () => setResultTick(t => t + 1)
         )
         .subscribe();

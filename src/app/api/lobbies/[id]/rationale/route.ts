@@ -109,7 +109,7 @@ export async function POST(
     if (access instanceof Response) return access;
     const { supabase } = access;
     // fail fast if no key
-    if (!process.env.OPENAI_API_KEY) {
+    if (process.env.VERCEL_ENV === 'preview' || !process.env.OPENAI_API_KEY) {
         return NextResponse.json(
             { error: 'AI generation is disabled.' },
             { status: 501 }
