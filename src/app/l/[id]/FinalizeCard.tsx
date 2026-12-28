@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { lobbySchema } from '@/lib/supabase/schema';
 import { Button, Card } from './ui';
 
 /* ---------- Finalize + AI rationale card (visible to all after host finalizes) ---------- */
@@ -7,12 +8,14 @@ export function FinalizeCard({
   cands,
   canFinalize,
   isHost,
+  onPublish,
   resultTick,
 }: {
   lobbyId: string;
   cands?: { id: string; title: string }[];
   canFinalize: boolean;
   isHost: boolean;
+  onPublish: () => void;
   resultTick: string;
 }) {
   const [busy, setBusy] = useState(false);
@@ -75,6 +78,7 @@ export function FinalizeCard({
       if (json.details) setDetails(json.details);
 
       setRationale(r?.rationale ?? null);
+      onPublish();
     } catch {
       setErr('Could not confirm the result. Refresh to check before trying again.');
     } finally {
@@ -144,8 +148,8 @@ export function FinalizeCard({
             </div>
           )}
 
-          {/* AI rationale */}
-          <div className="pt-2 border-t border-emerald-600/20">
+          {/* Preview deployments never call the paid API. */}
+          {lobbySchema === 'public' && <div className="pt-2 border-t border-emerald-600/20">
             <div className="mb-1 flex items-center justify-between">
               <div className="font-semibold">AI Rationale</div>
               <Button onClick={generateRationale} disabled={rBusy || !isHost || !!rationale} title={isHost ? undefined : 'Host only'}>
@@ -158,7 +162,7 @@ export function FinalizeCard({
             ) : (
               <p className="mt-2 text-sm text-gray-400">Host can generate a short, friendly blurb (cached).</p>
             )}
-          </div>
+          </div>}
 
           {/* Scoring details (leaderboard + per-voter) */}
           {details && (

@@ -20,7 +20,9 @@ test('two sessions share a vote, preserve offline edits and enforce roles', asyn
     await add(host, 'Arrival');
     const api = new URL('/api/lobbies/' + lobbyId, url).href;
     expect((await guest.request.get(api + '/members')).status()).toBe(401);
-    await guest.goto(new URL('/j/' + code, url).href);
+    await guest.goto(url);
+    await guest.getByRole('textbox', { name: 'Invite code' }).fill(new URL('/j/' + code, url).href);
+    await guest.getByRole('button', { name: 'Join', exact: true }).click();
     await expect(guest).toHaveURL(new URL('/l/' + lobbyId, url).href);
     const up = guest.getByRole('button', { name: 'Move Arrival up', exact: true });
     await expect(up).toBeEnabled();

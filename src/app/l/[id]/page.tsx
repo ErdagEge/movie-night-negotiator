@@ -190,6 +190,7 @@ function Lobby({ lobbyId }: { lobbyId: string }) {
         .channel(`broadcast:lobby:${lobbyId}`, { config: { broadcast: { self: false } } })
         .on('broadcast', { event: 'candidates_changed' }, refreshMovies)
         .on('broadcast', { event: 'ranking_changed' }, refreshMovies)
+        .on('broadcast', { event: 'result_changed' }, () => setResultTick(t => t + 1))
         .subscribe();
       broadcastChannelRef.current = broadcastChannel;
 
@@ -462,6 +463,9 @@ function Lobby({ lobbyId }: { lobbyId: string }) {
             cands={cands}
             canFinalize={canFinalize}
             isHost={isHost}
+            onPublish={() => {
+              void broadcastChannelRef.current?.send({ type: 'broadcast', event: 'result_changed', payload: {} });
+            }}
             resultTick={`${progress.revision}:${resultTick}`}
           />}
 

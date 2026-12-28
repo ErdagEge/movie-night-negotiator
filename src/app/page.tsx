@@ -1,6 +1,7 @@
 'use client';
 
 import { ensureSession } from '@/lib/supabase/client';
+import { extractInviteCode } from '@/lib/invite';
 import { useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 
@@ -76,13 +77,6 @@ function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
 }
 
 /* ---------- join-by-code box (accepts code or full short link) ---------- */
-function extractInviteCode(input: string): string | null {
-  if (!input) return null;
-  const s = input.trim();
-  const m = s.match(/(?:\/j\/)?([a-fA-F0-9]{8})(?:\b|$)/);
-  return m ? m[1].toLowerCase() : null;
-}
-
 function JoinByCodeBox() {
   const router = useRouter();
   const [raw, setRaw] = useState('');
