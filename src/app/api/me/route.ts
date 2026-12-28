@@ -1,7 +1,8 @@
-import { NextResponse } from "next/server";
-import { getOrSetClientUserId } from "@/lib/user";
+import { authorize } from '@/lib/supabase/server';
+import { NextResponse } from 'next/server';
 
 export async function GET() {
-    const userId = await getOrSetClientUserId();
-    return NextResponse.json({ userId });
+  const access = await authorize();
+  if (access instanceof Response) return access;
+  return NextResponse.json({ userId: access.userId });
 }

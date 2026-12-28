@@ -1,14 +1,16 @@
 export const dynamic = 'force-dynamic';
 
 import { NextResponse } from 'next/server';
-import { createServerClient } from '@/lib/supabase/server';
+import { authorize } from '@/lib/supabase/server';
 
 export async function GET(
   _req: Request,
   ctx: { params: Promise<{ id: string }> }
 ) {
   const { id } = await ctx.params;
-  const supabase = await createServerClient();
+  const access = await authorize(id);
+  if (access instanceof Response) return access;
+  const { supabase } = access;
   const { data, error } = await supabase
     .from('lobby_members')
     .select('user_id, role, nickname, joined_at')
